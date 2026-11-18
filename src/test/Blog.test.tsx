@@ -1,39 +1,60 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import Blog from "../pages/Blog";
+import { supabase } from "@/lib/supabase";
 
-describe("Blog page cover image rendering", () => {
+vi.mock("@/lib/supabase", () => {
+  return {
+    supabase: {
+      from: vi.fn(),
+    },
+    isSupabaseConfigured: true,
+  };
+});
+
+describe("Blog page live Supabase data rendering", () => {
   beforeEach(() => {
-    localStorage.clear();
+    vi.clearAllMocks();
   });
 
-  it("renders cover image on the featured post when image_url is provided", async () => {
+  it("renders cover image on the featured post when image_url is provided from Supabase", async () => {
     const testBlogs = [
       {
         id: "a-logo-is-just-the-beginning",
         slug: "a-logo-is-just-the-beginning",
         title: "A Logo Is Just the Beginning of a Brand",
         subtitle: "A strong brand is built through every interaction.",
-        cat: "Branding",
-        read: "7 min read",
+        categories: { name: "Branding" },
+        read_time: "7 min read",
         published: true,
         image_url: "https://example.com/cover-saleel.jpg",
+        created_at: "2026-09-10T12:00:00Z",
       },
       {
         id: "designing-for-clarity",
         slug: "designing-for-clarity",
         title: "Designing for clarity: lessons from 800+ projects",
         subtitle: "How removing visual noise accelerates decision-making.",
-        cat: "Process",
-        read: "5 min read",
+        categories: { name: "Process" },
+        read_time: "5 min read",
         published: true,
         image_url: "https://example.com/clarity.jpg",
+        created_at: "2026-08-15T12:00:00Z",
       },
     ];
 
-    localStorage.setItem("admin_blogs", JSON.stringify(testBlogs));
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: testBlogs,
+            error: null,
+          }),
+        }),
+      }),
+    });
 
     render(
       <HelmetProvider>
@@ -75,14 +96,24 @@ describe("Blog page cover image rendering", () => {
         slug: "no-image-blog",
         title: "Design Principles Without Cover",
         subtitle: "A blog post without an uploaded cover image.",
-        cat: "Strategy",
-        read: "3 min read",
+        categories: { name: "Strategy" },
+        read_time: "3 min read",
         published: true,
         image_url: "",
+        created_at: "2026-07-01T12:00:00Z",
       },
     ];
 
-    localStorage.setItem("admin_blogs", JSON.stringify(testBlogs));
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: testBlogs,
+            error: null,
+          }),
+        }),
+      }),
+    });
 
     render(
       <HelmetProvider>
@@ -96,9 +127,65 @@ describe("Blog page cover image rendering", () => {
       expect(
         screen.getByText("Design Principles Without Cover")
       ).toBeInTheDocument();
-      // Should show the fallback Featured Article badge
-      expect(screen.getByText("Featured Article")).toBeInTheDocument();
+      // Should show the fallback badge with category
+      expect(screen.getAllByText("Strategy").length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it("renders empty state when Supabase returns no published blogs", async () => {
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: [],
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    render(
+      <HelmetProvider>
+        <MemoryRouter>
+          <Blog />
+        </MemoryRouter>
+      </HelmetProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("No published articles yet")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "We haven't published any articles yet. Check back soon for thoughts on branding, systems, and design."
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByText("Return to Home")).toBeInTheDocument();
+    });
+  });
+
+  it("renders error state when Supabase returns an error", async () => {
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: null,
+            error: { message: "Database error" },
+          }),
+        }),
+      }),
+    });
+
+    render(
+      <HelmetProvider>
+        <MemoryRouter>
+          <Blog />
+        </MemoryRouter>
+      </HelmetProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Failed to load blog posts")).toBeInTheDocument();
+      expect(screen.getByText("Try again")).toBeInTheDocument();
     });
   });
 });
-

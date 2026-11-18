@@ -1,17 +1,14 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
-import { ArrowLeft, ImageIcon } from "lucide-react";
+import { ArrowLeft, ImageIcon, AlertCircle, RefreshCw } from "lucide-react";
 import PageContainer from "@/components/PageContainer";
 import SEO from "@/components/SEO";
-import { POSTS } from "@/data/portfolioData";
-import { blogPosts as fallbackBlogs } from "@/data/blogPosts";
 import { supabase } from "@/lib/supabase";
 import profileDark from "@/assets/profile-dark.png";
-import blogLogoBeginning from "@/assets/blog-logo-beginning.jpg";
-import { getSyncedBlog, getSyncedBlogs } from "@/lib/portfolioDataSync";
 
 interface PostData {
+  id: string;
   title: string;
   slug: string;
   cat: string;
@@ -21,185 +18,180 @@ interface PostData {
   date?: string;
   coverImage?: string;
   tags?: string[];
+  authorName?: string;
+  authorRole?: string;
 }
 
-const FEATURED_WHY_SYSTEM: PostData = {
-  slug: "why-your-brand-needs-a-system",
-  title: "A Logo Is Just the Beginning of a Brand",
-  subtitle:
-    "A strong brand is built through every interaction, not just the symbol placed on a business card.",
-  cat: "Branding",
-  read: "7 min read",
-  date: "Sep 2026",
-  coverImage: blogLogoBeginning,
-  tags: ["#branding", "#design-systems", "#strategy"],
-  content: `Most businesses start with a logo and stop there. But a logo on its own can't carry a brand across a website, a social feed, packaging and a pitch deck. What carries it is the system around the logo.
+interface RelatedPost {
+  id: string;
+  slug: string;
+  title: string;
+  cat: string;
+  read: string;
+  image_url?: string;
+}
 
-### A logo is a signature, not a language
-
-A logo identifies you. A brand system lets you speak — consistently — in every place your customers meet you. Colour, typography, layout, imagery and tone are the vocabulary.
-
-Without those rules, every new asset is designed from scratch, and small differences pile up until the brand feels like five different companies.
-
-### What a brand system actually includes
-
-At minimum: a logo suite, a colour palette with clear usage, a type hierarchy, spacing and layout principles, and a set of ready-made templates for the things you make most often.
-
-The goal isn't a thick PDF nobody reads. It's a toolkit that makes the right choice the easy choice.
-
-### Why it pays off
-
-Consistency builds recognition, and recognition builds trust. A system also saves time and money: your team stops reinventing layouts and starts shipping.
-
-> **Consistency isn't boring. It's what makes a brand recognisable at a glance.**
-
-If your brand feels scattered, the fix is rarely a new logo. It's usually a system that ties everything you already have together.`,
+const extractIntro = (content: any): string => {
+  if (!content) return "";
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return parsed.intro || parsed.subtitle || parsed.excerpt || "";
+      } catch {
+        return "";
+      }
+    }
+    return "";
+  }
+  if (typeof content === "object") {
+    return content.intro || content.subtitle || content.excerpt || "";
+  }
+  return "";
 };
 
-const RELATED_POSTS = [
-  {
-    slug: "designing-for-clarity",
-    title: "Designing for clarity: lessons from 800+ projects",
-    cat: "Process",
-    read: "5 min read",
-  },
-  {
-    slug: "how-to-build-brand-systems-that-scale",
-    title: "How to Build Brand Systems That Scale",
-    cat: "Branding",
-    read: "8 min read",
-  },
-  {
-    slug: "freelancing-client-communication-problems",
-    title: "Freelancing: Solving Client Communication Problems",
-    cat: "Freelancing",
-    read: "5 min read",
-  },
-];
+const formatContent = (rawContent: any): string => {
+  if (!rawContent) return "";
+  let parsed = rawContent;
+  if (typeof rawContent === "string") {
+    const trimmed = rawContent.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return rawContent;
+      }
+    } else {
+      return rawContent;
+    }
+  }
+
+  if (typeof parsed === "object" && parsed !== null) {
+    let result = "";
+    if (parsed.intro) {
+      result += `${parsed.intro}\n\n`;
+    }
+    if (Array.isArray(parsed.sections)) {
+      parsed.sections.forEach((sec: any) => {
+        if (sec.heading) result += `### ${sec.heading}\n\n`;
+        if (sec.body) result += `${sec.body}\n\n`;
+      });
+    }
+    if (parsed.callout) {
+      result += `> **${parsed.callout}**\n\n`;
+    }
+    if (parsed.conclusion) {
+      result += `${parsed.conclusion}\n\n`;
+    }
+    return result.trim();
+  }
+
+  return String(rawContent);
+};
+
+const parseTags = (rawTags: any): string[] => {
+  if (!rawTags) return [];
+  if (Array.isArray(rawTags)) return rawTags;
+  if (typeof rawTags === "string") {
+    return rawTags
+      .split(",")
+      .map((t: string) => t.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
 
 export default function BlogPost() {
   const { slug } = useParams<{ slug: string }>();
   const [post, setPost] = useState<PostData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [relatedPosts, setRelatedPosts] = useState<any[]>(RELATED_POSTS);
+  const [error, setError] = useState<string | null>(null);
+  const [relatedPosts, setRelatedPosts] = useState<RelatedPost[]>([]);
+
+  const fetchPost = async () => {
+    if (!slug) {
+      setLoading(false);
+      setPost(null);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      // 1. Fetch the published blog by slug directly from Supabase
+      const { data, error: sbError } = await supabase
+        .from("blogs")
+        .select("*, categories(name)")
+        .eq("slug", slug)
+        .eq("published", true)
+        .maybeSingle();
+
+      if (sbError) {
+        console.error("Error fetching blog post from Supabase:", sbError);
+        setError("Unable to load article. Please check your connection and try again.");
+        setPost(null);
+      } else if (!data) {
+        setPost(null);
+      } else {
+        const formattedTags = parseTags(data.tags);
+        const formattedBody = formatContent(data.content);
+
+        setPost({
+          id: data.id,
+          title: data.title,
+          slug: data.slug,
+          cat: data.categories?.name || "Uncategorized",
+          read: data.read_time || "5 min read",
+          subtitle: data.subtitle || extractIntro(data.content),
+          date: data.created_at
+            ? new Date(data.created_at).toLocaleDateString("en-US", {
+                month: "short",
+                year: "numeric",
+              })
+            : "",
+          coverImage: data.image_url || "",
+          tags: formattedTags,
+          content: formattedBody,
+          authorName: data.author_name || "Muhammed Saleel CP",
+          authorRole: data.author_role || "Creative & UI/UX Designer",
+        });
+      }
+
+      // 2. Fetch related published posts directly from Supabase
+      const { data: relatedData } = await supabase
+        .from("blogs")
+        .select("id, slug, title, image_url, created_at, read_time, categories(name)")
+        .eq("published", true)
+        .neq("slug", slug)
+        .order("created_at", { ascending: false })
+        .limit(3);
+
+      if (Array.isArray(relatedData)) {
+        setRelatedPosts(
+          relatedData.map((b: any) => ({
+            id: b.id,
+            slug: b.slug,
+            title: b.title,
+            cat: b.categories?.name || "Uncategorized",
+            read: b.read_time || "5 min read",
+            image_url: b.image_url || "",
+          }))
+        );
+      } else {
+        setRelatedPosts([]);
+      }
+    } catch (err: any) {
+      console.error("Unexpected error loading blog post:", err);
+      setError("Unable to load article. Please try again.");
+      setPost(null);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchPost = async () => {
-      setLoading(true);
-
-      try {
-        const allBlogs = await getSyncedBlogs();
-        if (Array.isArray(allBlogs) && allBlogs.length > 0) {
-          const others = allBlogs
-            .filter((b: any) => b.published !== false && b.slug !== slug && b.id !== slug)
-            .slice(0, 3)
-            .map((b: any) => ({
-              slug: b.slug,
-              title: b.title,
-              cat: b.categories?.name || b.cat || "Branding",
-              read: b.read_time || b.read || "5 min read",
-              image_url: b.image_url,
-            }));
-          if (others.length > 0) {
-            setRelatedPosts(others);
-          }
-        }
-
-        const synced = await getSyncedBlog(slug || "");
-        if (synced) {
-          const rawTags = synced.tags;
-          const parsedTags = Array.isArray(rawTags)
-            ? rawTags
-            : typeof rawTags === "string"
-            ? rawTags.split(",").map((t: string) => t.trim()).filter(Boolean)
-            : ["#branding", "#design-systems", "#strategy"];
-
-          let formattedContent = "";
-          if (typeof synced.content === "string") {
-            formattedContent = synced.content;
-          } else if (synced.content && typeof synced.content === "object") {
-            const c = synced.content;
-            if (c.intro) formattedContent += `${c.intro}\n\n`;
-            if (Array.isArray(c.sections)) {
-              c.sections.forEach((sec: any) => {
-                if (sec.heading) formattedContent += `### ${sec.heading}\n\n`;
-                if (sec.body) formattedContent += `${sec.body}\n\n`;
-              });
-            }
-            if (c.callout) {
-              formattedContent += `> **${c.callout}**\n\n`;
-            }
-            if (c.conclusion) {
-              formattedContent += `${c.conclusion}\n\n`;
-            }
-          }
-
-          setPost({
-            title: synced.title,
-            slug: synced.slug,
-            cat: synced.categories?.name || synced.cat || "Branding",
-            read: synced.read_time || synced.read || "5 min read",
-            subtitle: synced.subtitle || synced.excerpt || "",
-            date: synced.date || (synced.created_at ? new Date(synced.created_at).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "Sep 2026"),
-            coverImage: synced.image_url || "",
-            tags: parsedTags,
-            content: formattedContent || FEATURED_WHY_SYSTEM.content,
-          });
-          setLoading(false);
-          return;
-        }
-      } catch (e) {
-        console.error(e);
-      }
-
-      // If user is viewing why-your-brand-needs-a-system or empty slug
-      if (!slug || slug === "why-your-brand-needs-a-system" || slug === "why-brand-needs-system") {
-        setPost(FEATURED_WHY_SYSTEM);
-        setLoading(false);
-        return;
-      }
-
-      // Check fallbackBlogs
-      const fallback = fallbackBlogs.find((b) => b.slug === slug);
-      if (fallback) {
-        setPost({
-          title: fallback.title,
-          slug: fallback.slug,
-          cat: fallback.category,
-          read: fallback.readTime,
-          subtitle: fallback.excerpt,
-          date: fallback.date || "Sep 2026",
-          tags: ["#branding", "#design-systems", "#strategy"],
-          content: `${fallback.content.intro}\n\n${fallback.content.sections
-            .map((s) => `### ${s.heading}\n\n${s.body}`)
-            .join("\n\n")}\n\n> **Consistency isn't boring. It's what makes a brand recognisable at a glance.**\n\n${fallback.content.conclusion}`,
-        });
-        setLoading(false);
-        return;
-      }
-
-      // Check POSTS from portfolioData
-      const portfolioPost = POSTS.find((p) => p.slug === slug);
-      if (portfolioPost) {
-        setPost({
-          title: portfolioPost.title,
-          slug: portfolioPost.slug,
-          cat: portfolioPost.cat,
-          read: portfolioPost.read,
-          subtitle: portfolioPost.ex,
-          date: "Sep 2026",
-          tags: ["#branding", "#design-systems", "#strategy"],
-          content: `${portfolioPost.ex}\n\n### A logo is a signature, not a language\n\nA logo identifies you. A brand system lets you speak — consistently — in every place your customers meet you. Colour, typography, layout, imagery and tone are the vocabulary.\n\nWithout those rules, every new asset is designed from scratch, and small differences pile up until the brand feels like five different companies.\n\n### What a brand system actually includes\n\nAt minimum: a logo suite, a colour palette with clear usage, a type hierarchy, spacing and layout principles, and a set of ready-made templates for the things you make most often.\n\n### Why it pays off\n\nConsistency builds recognition, and recognition builds trust. A system also saves time and money: your team stops reinventing layouts and starts shipping.\n\n> **Consistency isn't boring. It's what makes a brand recognisable at a glance.**\n\nIf your brand feels scattered, the fix is rarely a new logo. It's usually a system that ties everything you already have together.`,
-        });
-        setLoading(false);
-        return;
-      }
-
-      // Default fallback
-      setPost(FEATURED_WHY_SYSTEM);
-      setLoading(false);
-    };
-
     fetchPost();
     window.addEventListener("portfolio_data_updated", fetchPost);
     return () => window.removeEventListener("portfolio_data_updated", fetchPost);
@@ -208,7 +200,41 @@ export default function BlogPost() {
   if (loading) {
     return (
       <PageContainer>
-        <div className="py-32 text-center text-[var(--muted)]">Loading article...</div>
+        <div className="max-w-4xl mx-auto w-full px-4 sm:px-8 md:px-12 py-24 sm:py-32 text-center">
+          <div className="inline-block w-8 h-8 border-2 border-[#5cb847] border-t-transparent rounded-full animate-spin mb-4" />
+          <p className="text-sm sm:text-base text-[var(--muted)]">Loading article...</p>
+        </div>
+      </PageContainer>
+    );
+  }
+
+  if (error) {
+    return (
+      <PageContainer>
+        <div className="max-w-4xl mx-auto w-full px-4 sm:px-8 md:px-12 py-24 sm:py-32 text-center">
+          <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-4" />
+          <h1 className="text-2xl sm:text-3xl font-heading font-semibold text-[var(--ink)] mb-2">
+            Failed to load article
+          </h1>
+          <p className="text-sm sm:text-base text-[var(--muted)] max-w-md mx-auto mb-6">
+            {error}
+          </p>
+          <div className="flex items-center justify-center gap-4">
+            <button
+              onClick={fetchPost}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--accent)] text-black text-sm font-semibold hover:opacity-90 transition-opacity"
+            >
+              <RefreshCw size={15} />
+              <span>Try again</span>
+            </button>
+            <Link
+              to="/blog"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[var(--line)] bg-[var(--card)] text-sm font-medium text-[var(--ink)] hover:border-[#5cb847] hover:text-[#5cb847] transition-all"
+            >
+              <span>Back to blog</span>
+            </Link>
+          </div>
+        </div>
       </PageContainer>
     );
   }
@@ -216,10 +242,19 @@ export default function BlogPost() {
   if (!post) {
     return (
       <PageContainer>
-        <div className="py-32 text-center">
-          <h1 className="text-3xl font-heading font-semibold text-[var(--ink)]">Article not found</h1>
-          <Link to="/blog" className="mt-4 inline-block text-[var(--accent)] font-medium">
-            ← Back to blog
+        <div className="max-w-4xl mx-auto w-full px-4 sm:px-8 md:px-12 py-24 sm:py-32 text-center">
+          <h1 className="text-3xl sm:text-4xl font-heading font-semibold text-[var(--ink)] mb-3">
+            Article not found
+          </h1>
+          <p className="text-sm sm:text-base text-[var(--muted)] max-w-md mx-auto mb-6">
+            The article you are looking for does not exist or has not been published yet.
+          </p>
+          <Link
+            to="/blog"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[var(--line)] bg-[var(--card)] text-sm font-medium text-[var(--ink)] hover:border-[#5cb847] hover:text-[#5cb847] transition-all"
+          >
+            <ArrowLeft size={16} />
+            <span>Back to all articles</span>
           </Link>
         </div>
       </PageContainer>
@@ -230,7 +265,7 @@ export default function BlogPost() {
     <PageContainer showCta={false}>
       <SEO
         title={`${post.title} | Muhammed Saleel CP`}
-        description={post.subtitle || post.content.slice(0, 160)}
+        description={post.subtitle || (post.content ? post.content.slice(0, 160) : "")}
         url={`https://saleeldesigns.com/blog/${post.slug}`}
       />
 
@@ -250,7 +285,7 @@ export default function BlogPost() {
             {post.cat}
           </span>
           <span className="text-[11px] sm:text-xs text-[var(--muted2)] font-medium">
-            {post.date || "Sep 2026"} · {post.read}
+            {post.date ? `${post.date} · ` : ""}{post.read}
           </span>
         </div>
 
@@ -271,34 +306,28 @@ export default function BlogPost() {
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden bg-[var(--soft)] border border-[var(--line)] shrink-0 flex items-center justify-center">
             <img
               src={profileDark}
-              alt="Muhammed Saleel CP"
+              alt={post.authorName || "Muhammed Saleel CP"}
               className="w-full h-full object-cover object-top"
             />
           </div>
           <div>
             <div className="text-xs sm:text-sm font-semibold text-[var(--ink)] tracking-tight">
-              Muhammed Saleel CP
+              {post.authorName || "Muhammed Saleel CP"}
             </div>
             <div className="text-[11px] sm:text-xs text-[var(--muted)]">
-              Creative &amp; UI/UX Designer
+              {post.authorRole || "Creative & UI/UX Designer"}
             </div>
           </div>
         </div>
 
-        {/* Article Cover Image Container */}
-        {post.coverImage ? (
+        {/* Article Cover Image */}
+        {post.coverImage && (
           <div className="my-6 sm:my-10 w-full aspect-[1024/562] rounded-2xl sm:rounded-[32px] overflow-hidden border border-[var(--line)] bg-black shadow-lg">
-            <img src={post.coverImage} alt={post.title} className="w-full h-full object-cover object-center" />
-          </div>
-        ) : (
-          <div className="my-6 sm:my-10 w-full aspect-[1024/562] rounded-2xl sm:rounded-[32px] border border-dashed border-[var(--line2)] bg-[var(--card)]/40 flex flex-col items-center justify-center text-center p-6 sm:p-8 group hover:border-[var(--accent)]/50 transition-colors">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[var(--soft)] border border-[var(--line)] flex items-center justify-center text-[var(--muted2)] mb-3 group-hover:scale-105 transition-transform">
-              <ImageIcon className="w-5 h-5 sm:w-6 sm:h-6 stroke-[1.4]" />
-            </div>
-            <span className="text-xs sm:text-sm font-medium text-[var(--ink)]">Article cover image</span>
-            <span className="text-[11px] sm:text-xs text-[var(--muted2)] mt-1 underline cursor-pointer hover:text-[var(--accent)]">
-              or browse files
-            </span>
+            <img
+              src={post.coverImage}
+              alt={post.title}
+              className="w-full h-full object-cover object-center"
+            />
           </div>
         )}
 
@@ -316,9 +345,10 @@ export default function BlogPost() {
                 <p className="leading-[1.8] text-[var(--body)]" {...props} />
               ),
               blockquote: ({ node, ...props }) => (
-                <div className="my-8 p-6 sm:p-7 rounded-[20px] bg-[#142318] border border-[#5cb847]/40 text-[#4ade80] shadow-[0_12px_32px_-12px_rgba(92,184,71,0.2)]">
-                  <p className="text-base sm:text-lg font-medium leading-snug !m-0" {...props} />
-                </div>
+                <div
+                  className="my-8 p-6 sm:p-7 rounded-[20px] bg-[#142318] border border-[#5cb847]/40 text-[#4ade80] shadow-[0_12px_32px_-12px_rgba(92,184,71,0.2)] text-base sm:text-lg font-medium leading-snug"
+                  {...props}
+                />
               ),
               ul: ({ node, ...props }) => (
                 <ul className="space-y-2 pl-5 list-disc" {...props} />
@@ -330,12 +360,12 @@ export default function BlogPost() {
         </div>
 
         {/* Hashtags Row */}
-        {post.tags && (
+        {post.tags && post.tags.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 mt-12 pt-6">
             {post.tags.map((tag) => (
               <span
                 key={tag}
-                className="px-3.5 py-1.5 rounded-full bg-[var(--card)] border border-[var(--line)] text-xs font-medium text-[var(--muted)] hover:border-[var(--line2)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-full bg-[var(--card)] border border-[var(--line)] text-xs font-medium text-[var(--muted)] hover:border-[var(--line2)] hover:text-[var(--ink)] transition-colors"
               >
                 {tag}
               </span>
@@ -344,51 +374,54 @@ export default function BlogPost() {
         )}
 
         {/* Bottom Divider */}
-        <div className="mt-14 pt-14 border-t border-[var(--line)]" />
+        {relatedPosts.length > 0 && (
+          <>
+            <div className="mt-14 pt-14 border-t border-[var(--line)]" />
 
-        {/* Keep reading section */}
-        <div className="mt-4">
-          <h2 className="font-heading font-semibold text-3xl sm:text-4xl text-[var(--ink)] tracking-tight mb-8">
-            Keep{" "}
-            <span className="font-serif-italic font-medium text-[#5cb847]">
-              reading
-            </span>
-          </h2>
+            {/* Keep reading section */}
+            <div className="mt-4">
+              <h2 className="font-heading font-semibold text-3xl sm:text-4xl text-[var(--ink)] tracking-tight mb-8">
+                Keep{" "}
+                <span className="font-serif-italic font-medium text-[#5cb847]">
+                  reading
+                </span>
+              </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {relatedPosts.map((rel) => (
-              <Link
-                key={rel.slug}
-                to={`/blog/${rel.slug}`}
-                className="group flex flex-col bg-[var(--card)] border border-[var(--line)] rounded-[22px] p-4 sm:p-5 hover:border-[var(--line2)] hover:-translate-y-1 transition-all shadow-sm"
-              >
-                {/* Cover Image or Fallback */}
-                <div className="w-full aspect-[16/9] rounded-[16px] overflow-hidden border border-[var(--line)] bg-[var(--soft)] flex items-center justify-center mb-4 relative">
-                  {rel.image_url ? (
-                    <img
-                      src={rel.image_url}
-                      alt={rel.title}
-                      className="w-full h-full object-cover"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="flex flex-col items-center justify-center text-center p-4">
-                      <ImageIcon className="w-5 h-5 stroke-[1.4] text-[var(--muted2)] mb-1" />
-                      <span className="text-xs font-medium text-[var(--ink)]">{rel.cat}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {relatedPosts.map((rel) => (
+                  <Link
+                    key={rel.slug}
+                    to={`/blog/${rel.slug}`}
+                    className="group flex flex-col bg-[var(--card)] border border-[var(--line)] rounded-[22px] p-4 sm:p-5 hover:border-[var(--line2)] hover:-translate-y-1 transition-all shadow-sm"
+                  >
+                    <div className="w-full aspect-[16/9] rounded-[16px] overflow-hidden border border-[var(--line)] bg-[var(--soft)] flex items-center justify-center mb-4 relative">
+                      {rel.image_url ? (
+                        <img
+                          src={rel.image_url}
+                          alt={rel.title}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center text-center p-4">
+                          <ImageIcon className="w-5 h-5 stroke-[1.4] text-[var(--muted2)] mb-1" />
+                          <span className="text-xs font-medium text-[var(--ink)]">{rel.cat}</span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <div className="text-[11px] font-medium text-[var(--muted2)] mb-2">
-                  <span className="text-[#5cb847] font-semibold">{rel.cat}</span> · {rel.read}
-                </div>
-                <h3 className="font-heading font-semibold text-sm sm:text-base text-[var(--ink)] tracking-tight leading-snug group-hover:text-[var(--accent)] transition-colors">
-                  {rel.title}
-                </h3>
-              </Link>
-            ))}
-          </div>
-        </div>
+                    <div className="text-[11px] font-medium text-[var(--muted2)] mb-2">
+                      <span className="text-[#5cb847] font-semibold">{rel.cat}</span> · {rel.read}
+                    </div>
+                    <h3 className="font-heading font-semibold text-sm sm:text-base text-[var(--ink)] tracking-tight leading-snug group-hover:text-[var(--accent)] transition-colors">
+                      {rel.title}
+                    </h3>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
       </article>
     </PageContainer>
   );
