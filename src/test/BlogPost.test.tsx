@@ -9,6 +9,15 @@ vi.mock("@/lib/supabase", () => {
   return {
     supabase: {
       from: vi.fn(),
+      storage: {
+        from: vi.fn().mockReturnValue({
+          getPublicUrl: vi.fn().mockImplementation((path: string) => ({
+            data: {
+              publicUrl: `https://gtgkakydsslriunwjcgg.supabase.co/storage/v1/object/public/images/${path}`,
+            },
+          })),
+        }),
+      },
     },
     isSupabaseConfigured: true,
   };
@@ -19,7 +28,7 @@ describe("BlogPost detail page Supabase integration", () => {
     vi.clearAllMocks();
   });
 
-  it("fetches and renders published blog post by slug from Supabase", async () => {
+  it("fetches and renders published blog post by slug from Supabase with storage image URL", async () => {
     const singleBlog = {
       id: "why-your-brand-needs-a-system",
       slug: "why-your-brand-needs-a-system",
@@ -28,7 +37,7 @@ describe("BlogPost detail page Supabase integration", () => {
       categories: { name: "Branding" },
       read_time: "7 min read",
       published: true,
-      image_url: "https://example.com/logo-system.jpg",
+      image_url: "blogs/why-your-brand-needs-a-system.jpg",
       created_at: "2026-09-10T12:00:00Z",
       tags: "#branding, #design-systems",
       content: {
@@ -47,9 +56,9 @@ describe("BlogPost detail page Supabase integration", () => {
     (supabase.from as any).mockImplementation((table: string) => {
       if (table === "blogs") {
         return {
-          select: vi.fn().mockImplementation((fields: string) => {
+          select: vi.fn().mockImplementation(() => {
             return {
-              eq: vi.fn().mockImplementation((col: string, val: any) => {
+              eq: vi.fn().mockImplementation(() => {
                 return {
                   eq: vi.fn().mockImplementation(() => {
                     return {
@@ -96,6 +105,13 @@ describe("BlogPost detail page Supabase integration", () => {
       expect(screen.getByText("A logo is a signature")).toBeInTheDocument();
       expect(screen.getByText("Consistency builds trust.")).toBeInTheDocument();
       expect(screen.getByText("Branding")).toBeInTheDocument();
+
+      const img = screen.getByAltText("A Logo Is Just the Beginning of a Brand");
+      expect(img).toBeInTheDocument();
+      expect(img).toHaveAttribute(
+        "src",
+        "https://gtgkakydsslriunwjcgg.supabase.co/storage/v1/object/public/images/blogs/why-your-brand-needs-a-system.jpg"
+      );
     });
   });
 

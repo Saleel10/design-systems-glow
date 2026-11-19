@@ -437,9 +437,36 @@ export default function BlogForm() {
     const file = e.target.files[0];
 
     setUploading(true);
-    setUploadProgress(25);
+    setUploadProgress(20);
+
+    const interval = setInterval(() => {
+      setUploadProgress((prev) => (prev >= 85 ? prev : prev + 15));
+    }, 150);
 
     try {
+      const fileExt = file.name.split('.').pop() || 'jpg';
+      const fileName = `${Math.random().toString(36).substring(2)}_${Date.now()}.${fileExt}`;
+      const filePath = `blogs/${fileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('images')
+        .upload(filePath, file, { contentType: file.type || 'image/jpeg', upsert: true });
+
+      clearInterval(interval);
+
+      if (!uploadError) {
+        const { data: pubData } = supabase.storage.from('images').getPublicUrl(filePath);
+        form.setValue("image_url", pubData.publicUrl, { shouldDirty: true, shouldValidate: true, shouldTouch: true });
+        setUploadProgress(100);
+        setTimeout(() => {
+          setUploading(false);
+          setUploadProgress(0);
+          toast({ title: "Cover image uploaded to Supabase Storage" });
+        }, 300);
+        return;
+      }
+
+      console.warn("Storage upload failed, falling back to local optimization:", uploadError);
       const optimizedDataUrl = await compressImageFile(file, 1200, 0.75);
       setUploadProgress(100);
       form.setValue("image_url", optimizedDataUrl, { shouldDirty: true, shouldValidate: true, shouldTouch: true });
@@ -455,7 +482,8 @@ export default function BlogForm() {
         toast({ title: "Cover image loaded & optimized" });
       }, 300);
     } catch (err) {
-      console.warn("Client compression failed, falling back to FileReader:", err);
+      clearInterval(interval);
+      console.warn("Upload failed, falling back to FileReader:", err);
       const reader = new FileReader();
       reader.onload = async (uploadEvent) => {
         setUploadProgress(100);

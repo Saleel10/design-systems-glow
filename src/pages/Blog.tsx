@@ -4,6 +4,7 @@ import { ArrowRight, BookOpen, AlertCircle, RefreshCw } from "lucide-react";
 import PageContainer from "@/components/PageContainer";
 import SEO from "@/components/SEO";
 import { supabase } from "@/lib/supabase";
+import { resolveBlogImageUrl } from "@/lib/blogImage";
 
 interface BlogPostItem {
   id: string;
@@ -74,7 +75,7 @@ const Blog = () => {
             cat: b.categories?.name || "Uncategorized",
             read: b.read_time || "5 min read",
             ex: getExcerpt(b),
-            image_url: b.image_url || "",
+            image_url: resolveBlogImageUrl(b.image_url, b.slug),
             date: b.created_at
               ? new Date(b.created_at).toLocaleDateString("en-US", {
                   month: "short",
@@ -215,12 +216,11 @@ const Blog = () => {
                   className="w-full h-full object-cover object-center group-hover:scale-[1.015] transition-transform duration-500"
                 />
               ) : (
-                <>
-                  <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_50%,rgba(19,128,111,0.12)_0%,transparent_70%)]" />
+                <div className="w-full h-full flex flex-col items-center justify-center relative bg-[radial-gradient(ellipse_at_50%_50%,rgba(92,184,71,0.12)_0%,transparent_70%)]">
                   <div className="font-heading text-xs uppercase tracking-wider text-[var(--accent)] bg-[var(--card)] px-4 py-2 rounded-full border border-[var(--line)] font-medium">
                     {featured.cat || "Featured Article"}
                   </div>
-                </>
+                </div>
               )}
             </div>
 
@@ -276,12 +276,11 @@ const Blog = () => {
                       loading="lazy"
                     />
                   ) : (
-                    <>
-                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(19,128,111,0.08)_0%,transparent_70%)]" />
+                    <div className="w-full h-full flex items-center justify-center relative bg-[radial-gradient(circle_at_center,rgba(92,184,71,0.08)_0%,transparent_70%)]">
                       <span className="font-heading text-xs uppercase tracking-wider text-[var(--muted2)] bg-[var(--card)] px-3 py-1.5 rounded-full border border-[var(--line)] font-medium">
                         {p.cat}
                       </span>
-                    </>
+                    </div>
                   )}
                 </div>
 

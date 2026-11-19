@@ -6,6 +6,7 @@ import PageContainer from "@/components/PageContainer";
 import SEO from "@/components/SEO";
 import { supabase } from "@/lib/supabase";
 import profileDark from "@/assets/profile-dark.png";
+import { resolveBlogImageUrl } from "@/lib/blogImage";
 
 interface PostData {
   id: string;
@@ -107,6 +108,8 @@ export default function BlogPost() {
   const [post, setPost] = useState<PostData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [failedRelatedImages, setFailedRelatedImages] = useState<Record<string, boolean>>({});
   const [relatedPosts, setRelatedPosts] = useState<RelatedPost[]>([]);
 
   const fetchPost = async () => {
@@ -118,6 +121,7 @@ export default function BlogPost() {
 
     setLoading(true);
     setError(null);
+    setImageFailed(false);
 
     try {
       // 1. Fetch the published blog by slug directly from Supabase
@@ -151,7 +155,7 @@ export default function BlogPost() {
                 year: "numeric",
               })
             : "",
-          coverImage: data.image_url || "",
+          coverImage: resolveBlogImageUrl(data.image_url, data.slug),
           tags: formattedTags,
           content: formattedBody,
           authorName: data.author_name || "Muhammed Saleel CP",
@@ -176,7 +180,7 @@ export default function BlogPost() {
             title: b.title,
             cat: b.categories?.name || "Uncategorized",
             read: b.read_time || "5 min read",
-            image_url: b.image_url || "",
+            image_url: resolveBlogImageUrl(b.image_url, b.slug),
           }))
         );
       } else {
@@ -320,16 +324,17 @@ export default function BlogPost() {
           </div>
         </div>
 
-        {/* Article Cover Image */}
-        {post.coverImage && (
+        {/* Article Cover Image Container */}
+        {post.coverImage && !imageFailed ? (
           <div className="my-6 sm:my-10 w-full aspect-[1024/562] rounded-2xl sm:rounded-[32px] overflow-hidden border border-[var(--line)] bg-black shadow-lg">
             <img
               src={post.coverImage}
               alt={post.title}
+              onError={() => setImageFailed(true)}
               className="w-full h-full object-cover object-center"
             />
           </div>
-        )}
+        ) : null}
 
         {/* Article Body Content */}
         <div className="prose-content text-[15px] sm:text-[16.5px] leading-[1.8] text-[var(--body)] space-y-6">
@@ -395,10 +400,11 @@ export default function BlogPost() {
                     className="group flex flex-col bg-[var(--card)] border border-[var(--line)] rounded-[22px] p-4 sm:p-5 hover:border-[var(--line2)] hover:-translate-y-1 transition-all shadow-sm"
                   >
                     <div className="w-full aspect-[16/9] rounded-[16px] overflow-hidden border border-[var(--line)] bg-[var(--soft)] flex items-center justify-center mb-4 relative">
-                      {rel.image_url ? (
+                      {rel.image_url && !failedRelatedImages[rel.slug] ? (
                         <img
                           src={rel.image_url}
                           alt={rel.title}
+                          onError={() => setFailedRelatedImages((prev) => ({ ...prev, [rel.slug]: true }))}
                           className="w-full h-full object-cover"
                           loading="lazy"
                         />

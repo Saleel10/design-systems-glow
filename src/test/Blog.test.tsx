@@ -9,6 +9,15 @@ vi.mock("@/lib/supabase", () => {
   return {
     supabase: {
       from: vi.fn(),
+      storage: {
+        from: vi.fn().mockReturnValue({
+          getPublicUrl: vi.fn().mockImplementation((path: string) => ({
+            data: {
+              publicUrl: `https://gtgkakydsslriunwjcgg.supabase.co/storage/v1/object/public/images/${path}`,
+            },
+          })),
+        }),
+      },
     },
     isSupabaseConfigured: true,
   };
@@ -86,6 +95,51 @@ describe("Blog page live Supabase data rendering", () => {
       );
       expect(gridImg).toBeInTheDocument();
       expect(gridImg).toHaveAttribute("src", "https://example.com/clarity.jpg");
+    });
+  });
+
+  it("converts Supabase Storage relative paths to public URLs using getPublicUrl", async () => {
+    const testBlogs = [
+      {
+        id: "stored-image-blog",
+        slug: "stored-image-blog",
+        title: "Article with Storage Path",
+        subtitle: "Using a storage file path in Supabase.",
+        categories: { name: "Branding" },
+        read_time: "4 min read",
+        published: true,
+        image_url: "blogs/0.18185838877613691.jpg",
+        created_at: "2026-08-16T12:00:00Z",
+      },
+    ];
+
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: testBlogs,
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    render(
+      <HelmetProvider>
+        <MemoryRouter>
+          <Blog />
+        </MemoryRouter>
+      </HelmetProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Article with Storage Path")).toBeInTheDocument();
+      const img = screen.getByAltText("Article with Storage Path");
+      expect(img).toBeInTheDocument();
+      expect(img).toHaveAttribute(
+        "src",
+        "https://gtgkakydsslriunwjcgg.supabase.co/storage/v1/object/public/images/blogs/0.18185838877613691.jpg"
+      );
     });
   });
 
