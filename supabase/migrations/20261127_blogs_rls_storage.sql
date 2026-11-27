@@ -2,7 +2,11 @@
 -- SUPABASE MIGRATION: Blogs Row-Level Security, Unique Slugs & Storage
 -- ====================================================================
 
--- 1. Ensure slug uniqueness constraint on the 'blogs' table
+-- 1. Ensure cover_image_url column exists and stays synced with image_url
+ALTER TABLE blogs ADD COLUMN IF NOT EXISTS cover_image_url text;
+UPDATE blogs SET cover_image_url = image_url WHERE cover_image_url IS NULL AND image_url IS NOT NULL;
+
+-- 2. Ensure slug uniqueness constraint on the 'blogs' table
 DO $$
 BEGIN
   IF NOT EXISTS (

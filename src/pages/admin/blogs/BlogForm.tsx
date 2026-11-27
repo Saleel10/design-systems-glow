@@ -343,7 +343,7 @@ export default function BlogForm() {
           date: blog.date || "Sep 2026",
           read_time: blog.read_time || "5 min read",
           published: blog.published ?? true,
-          image_url: blog.image_url || DEFAULT_BLOG_COVERS[blog.slug] || DEFAULT_BLOG_COVERS[blog.id] || "",
+          image_url: blog.cover_image_url || blog.image_url || DEFAULT_BLOG_COVERS[blog.slug] || DEFAULT_BLOG_COVERS[blog.id] || "",
           author_name: blog.author_name || "Muhammed Saleel CP",
           author_role: blog.author_role || "Creative & UI/UX Designer",
           tags: Array.isArray(blog.tags) ? blog.tags.join(", ") : blog.tags || "#branding, #design-systems, #strategy",

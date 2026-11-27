@@ -242,4 +242,133 @@ describe("Blog page live Supabase data rendering", () => {
       expect(screen.getByText("Try again")).toBeInTheDocument();
     });
   });
+
+  it("deduplicates post when 'A Logo Is Just the Beginning of a Brand' appears twice with different slugs", async () => {
+    const duplicateBlogs = [
+      {
+        id: "post-1",
+        slug: "why-your-brand-needs-a-system",
+        title: "A Logo Is Just the Beginning of a Brand",
+        subtitle: "A strong brand is built through every interaction.",
+        categories: { name: "Branding" },
+        read_time: "7 min read",
+        published: true,
+        image_url: "/blog-logo-beginning.jpg",
+        created_at: "2026-09-10T12:00:00Z",
+      },
+      {
+        id: "post-2",
+        slug: "a-logo-is-just-the-beginning-of-a-brand",
+        title: "A Logo Is Just the Beginning of a Brand",
+        subtitle: "Duplicate entry with auto-generated slug.",
+        categories: { name: "Branding" },
+        read_time: "7 min read",
+        published: true,
+        image_url: "/blog-logo-beginning.jpg",
+        created_at: "2026-09-09T12:00:00Z",
+      },
+      {
+        id: "post-3",
+        slug: "designing-for-clarity",
+        title: "Designing for clarity: lessons from 800+ projects",
+        subtitle: "How removing visual noise accelerates decisions.",
+        categories: { name: "Process" },
+        read_time: "5 min read",
+        published: true,
+        cover_image_url: "/blog-clarity.svg",
+        created_at: "2026-08-15T12:00:00Z",
+      },
+    ];
+
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: duplicateBlogs,
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    render(
+      <HelmetProvider>
+        <MemoryRouter>
+          <Blog />
+        </MemoryRouter>
+      </HelmetProvider>
+    );
+
+    await waitFor(() => {
+      // "A Logo Is Just the Beginning of a Brand" must appear exactly once as the featured post
+      const titleMatches = screen.getAllByText("A Logo Is Just the Beginning of a Brand");
+      expect(titleMatches).toHaveLength(1);
+
+      // And the second non-duplicate post must be in the list
+      expect(screen.getByText("Designing for clarity: lessons from 800+ projects")).toBeInTheDocument();
+    });
+  });
+
+  it("renders cover images for all 4 canonical articles and supports cover_image_url", async () => {
+    const canonical4 = [
+      {
+        id: "b1",
+        slug: "why-your-brand-needs-a-system",
+        title: "A Logo Is Just the Beginning of a Brand",
+        categories: { name: "Branding" },
+        cover_image_url: "/blog-logo-beginning.jpg",
+        published: true,
+      },
+      {
+        id: "b2",
+        slug: "designing-for-clarity",
+        title: "Designing for clarity: lessons from 800+ projects",
+        categories: { name: "Process" },
+        image_url: "/blog-clarity.svg",
+        published: true,
+      },
+      {
+        id: "b3",
+        slug: "how-to-build-brand-systems-that-scale",
+        title: "How to Build Brand Systems That Scale",
+        categories: { name: "Branding" },
+        cover_image_url: "/blog-brand-systems.svg",
+        published: true,
+      },
+      {
+        id: "b4",
+        slug: "freelancing-client-communication-problems",
+        title: "Freelancing: Solving Client Communication Problems",
+        categories: { name: "Freelancing" },
+        image_url: "/blog-freelancing.svg",
+        published: true,
+      },
+    ];
+
+    (supabase.from as any).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          order: vi.fn().mockResolvedValue({
+            data: canonical4,
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    render(
+      <HelmetProvider>
+        <MemoryRouter>
+          <Blog />
+        </MemoryRouter>
+      </HelmetProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByAltText("A Logo Is Just the Beginning of a Brand")).toBeInTheDocument();
+      expect(screen.getByAltText("Designing for clarity: lessons from 800+ projects")).toBeInTheDocument();
+      expect(screen.getByAltText("How to Build Brand Systems That Scale")).toBeInTheDocument();
+      expect(screen.getByAltText("Freelancing: Solving Client Communication Problems")).toBeInTheDocument();
+    });
+  });
 });

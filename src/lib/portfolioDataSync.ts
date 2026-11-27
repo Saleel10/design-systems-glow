@@ -1,7 +1,11 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { CASES, CaseStudy } from '@/data/portfolioData';
 import { saveBlogImageIdb, getBlogImageIdb } from './idbStorage';
+import { resolveBlogImageUrl } from './blogImage';
 import blogLogoBeginning from '@/assets/blog-logo-beginning.jpg';
+import blogClaritySvg from '@/assets/blog-clarity.svg';
+import blogBrandSystemsSvg from '@/assets/blog-brand-systems.svg';
+import blogFreelancingSvg from '@/assets/blog-freelancing.svg';
 
 export interface SyncedWork {
   id: string;
@@ -410,9 +414,10 @@ export function parseBlogContent(content: any): any {
 
 export const DEFAULT_BLOG_COVERS: Record<string, string> = {
   'why-your-brand-needs-a-system': blogLogoBeginning,
-  'designing-for-clarity': '/blog-clarity.svg',
-  'how-to-build-brand-systems-that-scale': '/blog-brand-systems.svg',
-  'freelancing-client-communication-problems': '/blog-freelancing.svg',
+  'a-logo-is-just-the-beginning-of-a-brand': blogLogoBeginning,
+  'designing-for-clarity': blogClaritySvg,
+  'how-to-build-brand-systems-that-scale': blogBrandSystemsSvg,
+  'freelancing-client-communication-problems': blogFreelancingSvg,
 };
 
 export const DEFAULT_BLOGS: SyncedBlog[] = [
@@ -751,9 +756,26 @@ export async function getSyncedBlogs(forceRestoreDefaults = false): Promise<Sync
         .select('*, categories(name)')
         .order('created_at', { ascending: false });
 
-      if (!error && Array.isArray(data) && data.length > 0) {
-        blogs = data
-          .filter((b: any) => !isObsolete(b))
+      if (error) {
+        console.error('Error fetching blogs from Supabase in getSyncedBlogs:', error);
+        return [];
+      }
+
+      if (Array.isArray(data)) {
+        const seenSlugs = new Set<string>();
+        const seenTitles = new Set<string>();
+
+        const activeBlogs = data
+          .filter((b: any) => {
+            if (isObsolete(b)) return false;
+            const normTitle = (b.title || '').trim().toLowerCase();
+            if (seenSlugs.has(b.slug) || (normTitle && seenTitles.has(normTitle))) {
+              return false;
+            }
+            seenSlugs.add(b.slug);
+            if (normTitle) seenTitles.add(normTitle);
+            return true;
+          })
           .map((b: any) => {
             const parsed = parseBlogContent(b.content);
             const excerpt =
@@ -770,12 +792,16 @@ export async function getSyncedBlogs(forceRestoreDefaults = false): Promise<Sync
               excerpt,
               subtitle: b.subtitle || excerpt,
               content: parsed,
-              image_url: b.image_url || DEFAULT_BLOG_COVERS[b.slug] || DEFAULT_BLOG_COVERS[b.id] || '',
+              image_url: resolveBlogImageUrl(b.cover_image_url || b.image_url, b.slug),
             };
           });
+
+        return activeBlogs;
       }
-    } catch {
-      // Fall through
+      return [];
+    } catch (err) {
+      console.error('Unexpected error fetching blogs from Supabase:', err);
+      return [];
     }
   }
 

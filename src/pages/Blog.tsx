@@ -66,8 +66,23 @@ const Blog = () => {
       }
 
       if (Array.isArray(data)) {
+        // Deduplicate posts by slug and normalized title so "A Logo Is Just the Beginning of a Brand" never appears twice
+        const seenSlugs = new Set<string>();
+        const seenTitles = new Set<string>();
+
         const formatted: BlogPostItem[] = data
-          .filter((b: any) => b.published === true || b.published === undefined)
+          .filter((b: any) => {
+            if (b.published !== true && b.published !== undefined) return false;
+            // Filter obsolete duplicate slug
+            if (b.slug === "a-logo-is-just-the-beginning-of-a-brand") return false;
+            const normTitle = (b.title || "").trim().toLowerCase();
+            if (seenSlugs.has(b.slug) || (normTitle && seenTitles.has(normTitle))) {
+              return false;
+            }
+            seenSlugs.add(b.slug);
+            if (normTitle) seenTitles.add(normTitle);
+            return true;
+          })
           .map((b: any) => ({
             id: b.id,
             slug: b.slug,
@@ -75,7 +90,7 @@ const Blog = () => {
             cat: b.categories?.name || "Uncategorized",
             read: b.read_time || "5 min read",
             ex: getExcerpt(b),
-            image_url: resolveBlogImageUrl(b.image_url, b.slug),
+            image_url: resolveBlogImageUrl(b.cover_image_url || b.image_url, b.slug),
             date: b.created_at
               ? new Date(b.created_at).toLocaleDateString("en-US", {
                   month: "short",

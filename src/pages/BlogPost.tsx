@@ -113,7 +113,12 @@ export default function BlogPost() {
   const [relatedPosts, setRelatedPosts] = useState<RelatedPost[]>([]);
 
   const fetchPost = async () => {
-    if (!slug) {
+    const targetSlug =
+      slug === "a-logo-is-just-the-beginning-of-a-brand"
+        ? "why-your-brand-needs-a-system"
+        : slug;
+
+    if (!targetSlug) {
       setLoading(false);
       setPost(null);
       return;
@@ -128,7 +133,7 @@ export default function BlogPost() {
       const { data, error: sbError } = await supabase
         .from("blogs")
         .select("*, categories(name)")
-        .eq("slug", slug)
+        .eq("slug", targetSlug)
         .eq("published", true)
         .maybeSingle();
 
@@ -155,7 +160,7 @@ export default function BlogPost() {
                 year: "numeric",
               })
             : "",
-          coverImage: resolveBlogImageUrl(data.image_url, data.slug),
+          coverImage: resolveBlogImageUrl(data.cover_image_url || data.image_url, data.slug),
           tags: formattedTags,
           content: formattedBody,
           authorName: data.author_name || "Muhammed Saleel CP",
@@ -168,21 +173,31 @@ export default function BlogPost() {
         .from("blogs")
         .select("id, slug, title, image_url, created_at, read_time, categories(name)")
         .eq("published", true)
-        .neq("slug", slug)
-        .order("created_at", { ascending: false })
-        .limit(3);
+        .neq("slug", targetSlug)
+        .order("created_at", { ascending: false });
 
       if (Array.isArray(relatedData)) {
-        setRelatedPosts(
-          relatedData.map((b: any) => ({
+        const seenRelatedTitles = new Set<string>();
+        const filteredRelated = relatedData
+          .filter((b: any) => {
+            if (b.slug === "a-logo-is-just-the-beginning-of-a-brand" || b.slug === targetSlug) {
+              return false;
+            }
+            const normTitle = (b.title || "").trim().toLowerCase();
+            if (seenRelatedTitles.has(normTitle)) return false;
+            seenRelatedTitles.add(normTitle);
+            return true;
+          })
+          .slice(0, 3)
+          .map((b: any) => ({
             id: b.id,
             slug: b.slug,
             title: b.title,
             cat: b.categories?.name || "Uncategorized",
             read: b.read_time || "5 min read",
-            image_url: resolveBlogImageUrl(b.image_url, b.slug),
-          }))
-        );
+            image_url: resolveBlogImageUrl(b.cover_image_url || b.image_url, b.slug),
+          }));
+        setRelatedPosts(filteredRelated);
       } else {
         setRelatedPosts([]);
       }

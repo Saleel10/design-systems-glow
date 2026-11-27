@@ -18,7 +18,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { resolveBlogImageUrl } from "@/lib/blogImage";
-import { DEFAULT_BLOGS, resolveCategoryUuid } from "@/lib/portfolioDataSync";
+import { DEFAULT_BLOGS, resolveCategoryUuid, OBSOLETE_BLOG_SLUGS } from "@/lib/portfolioDataSync";
 import { getBlogImageIdb } from "@/lib/idbStorage";
 
 type Blog = {
@@ -62,7 +62,21 @@ export default function BlogsList() {
         throw error;
       }
 
-      setBlogs((data || []) as Blog[]);
+      // Deduplicate posts by slug and normalized title; ignore obsolete slugs
+      const seenSlugs = new Set<string>();
+      const seenTitles = new Set<string>();
+      const deduped = (data || []).filter((b: any) => {
+        if (b.slug === "a-logo-is-just-the-beginning-of-a-brand") return false;
+        const normTitle = (b.title || "").trim().toLowerCase();
+        if (seenSlugs.has(b.slug) || (normTitle && seenTitles.has(normTitle))) {
+          return false;
+        }
+        seenSlugs.add(b.slug);
+        if (normTitle) seenTitles.add(normTitle);
+        return true;
+      });
+
+      setBlogs(deduped as Blog[]);
     } catch (err: any) {
       console.error("Error fetching blogs from Supabase:", err);
       toast({
@@ -147,7 +161,14 @@ export default function BlogsList() {
 
       for (const post of localBlogs) {
         try {
-          let imageUrl = post.image_url || "";
+          if (
+            post.slug === "a-logo-is-just-the-beginning-of-a-brand" ||
+            OBSOLETE_BLOG_SLUGS.has(post.slug)
+          ) {
+            continue;
+          }
+
+          let imageUrl = post.cover_image_url || post.image_url || "";
 
           // Check if image is cached in IndexedDB
           if (!imageUrl || imageUrl.startsWith("blob:")) {
@@ -386,7 +407,7 @@ export default function BlogsList() {
               </TableRow>
             ) : (
               blogs.map((blog) => {
-                const resolvedCover = resolveBlogImageUrl(blog.image_url, blog.slug);
+                const resolvedCover = resolveBlogImageUrl(blog.cover_image_url || blog.image_url, blog.slug);
                 return (
                   <TableRow key={blog.id} className="group hover:bg-[#5cb847]/5 transition-colors">
                     <TableCell className="font-medium group-hover:text-[#5cb847] transition-colors">
