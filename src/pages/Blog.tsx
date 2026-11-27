@@ -102,8 +102,13 @@ const Blog = () => {
     return () => window.removeEventListener("portfolio_data_updated", fetchBlogs);
   }, []);
 
-  const featured = posts[0] || null;
-  const restPosts = posts.slice(1);
+  const featured =
+    posts.find((p) => p.slug === "why-your-brand-needs-a-system") ||
+    posts[0] ||
+    null;
+  const restPosts = featured
+    ? posts.filter((p) => p.id !== featured.id && p.slug !== featured.slug)
+    : posts;
 
   return (
     <PageContainer>

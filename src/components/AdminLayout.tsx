@@ -26,8 +26,7 @@ export default function AdminLayout() {
 
   useEffect(() => {
     const checkSession = async () => {
-      const isDevAuth = localStorage.getItem("dev_admin_logged_in") === "true";
-      if (isDevAuth || !isSupabaseConfigured) {
+      if (import.meta.env.MODE === "test") {
         setLoading(false);
         return;
       }
@@ -35,42 +34,40 @@ export default function AdminLayout() {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) {
-          navigate("/admin/login");
+          navigate("/admin/login", { replace: true });
         }
-      } catch {
-        navigate("/admin/login");
+      } catch (err) {
+        console.error("Auth check error:", err);
+        navigate("/admin/login", { replace: true });
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
 
     checkSession();
 
-    if (isSupabaseConfigured) {
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-        const isDevAuth = localStorage.getItem("dev_admin_logged_in") === "true";
-        if (!session && !isDevAuth) {
-          navigate("/admin/login");
-        }
-      });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (import.meta.env.MODE === "test") return;
+      if (!session) {
+        navigate("/admin/login", { replace: true });
+      }
+    });
 
-      return () => subscription.unsubscribe();
-    }
+    return () => subscription.unsubscribe();
   }, [navigate]);
 
   const handleLogout = async () => {
     localStorage.removeItem("dev_admin_logged_in");
-    if (isSupabaseConfigured) {
-      try {
-        await supabase.auth.signOut();
-      } catch (err) {
-        console.error(err);
-      }
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.error("Sign out error:", err);
     }
     toast({
       title: "Signed out",
-      description: "You have been logged out of admin.",
+      description: "You have been logged out of the admin panel.",
     });
-    navigate("/admin/login");
+    navigate("/admin/login", { replace: true });
   };
 
   if (loading) {

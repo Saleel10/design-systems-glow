@@ -15,48 +15,40 @@ export default function Login() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const enterLocalAdmin = () => {
-    localStorage.setItem("dev_admin_logged_in", "true");
-    toast({
-      title: "Admin Access",
-      description: "Signed in to admin dashboard.",
-    });
-    navigate("/admin");
-  };
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    
-    if (!isSupabaseConfigured) {
-      enterLocalAdmin();
-      return;
-    }
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
         password,
       });
 
       if (error) {
         toast({
           variant: "destructive",
-          title: "Login error",
-          description: error.message,
+          title: "Authentication failed",
+          description: error.message || "Invalid email or password.",
         });
         setLoading(false);
-      } else {
-        localStorage.setItem("dev_admin_logged_in", "true");
+        return;
+      }
+
+      if (data.session) {
         toast({
-          title: "Success",
-          description: "Logged in successfully",
+          title: "Authenticated",
+          description: "Signed in to admin dashboard.",
         });
         navigate("/admin");
       }
-    } catch {
-      // In case of network error, allow local dev login
-      enterLocalAdmin();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Connection error",
+        description: err?.message || "Could not connect to Supabase auth service.",
+      });
+      setLoading(false);
     }
   };
 

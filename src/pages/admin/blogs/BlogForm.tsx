@@ -4,14 +4,12 @@ import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
-import { getDefaultBlogs } from "./BlogsList";
-import { saveBlogImageIdb, getBlogImageIdb } from "@/lib/idbStorage";
+import { resolveBlogImageUrl } from "@/lib/blogImage";
 import {
   notifyPortfolioDataUpdated,
   getSyncedCategories,
   saveSyncedCategory,
-  saveSyncedBlog,
-  DEFAULT_BLOG_COVERS,
+  resolveCategoryUuid,
 } from "@/lib/portfolioDataSync";
 import { Button } from "@/components/ui/button";
 import {
@@ -248,56 +246,25 @@ export default function BlogForm() {
     if (isEditing) {
       let blog: any = null;
 
-      if (isSupabaseConfigured) {
-        try {
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || "");
-          let query = supabase.from("blogs").select("*");
-          if (isUuid) {
-            query = query.or(`id.eq.${id},slug.eq.${id}`);
-          } else {
-            query = query.eq("slug", id);
-          }
-          const fetchPromise = query.maybeSingle();
-          const { data, error }: any = await Promise.race([
-            fetchPromise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 3000)),
-          ]);
-          if (!error && data) blog = data;
-        } catch {
-          // Fallback to local
+      try {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || "");
+        let query = supabase.from("blogs").select("*, categories(name)");
+        if (isUuid) {
+          query = query.or(`id.eq.${id},slug.eq.${id}`);
+        } else {
+          query = query.eq("slug", id);
         }
-      }
-
-      const targetId = (id || "").toLowerCase().trim();
-
-      if (!blog) {
-        const stored = localStorage.getItem("admin_blogs");
-        const list = stored ? JSON.parse(stored) : getDefaultBlogs();
-        blog = list.find(
-          (b: any) =>
-            b.id === id ||
-            b.slug === id ||
-            b.id?.toLowerCase().trim() === targetId ||
-            b.slug?.toLowerCase().trim() === targetId
-        );
-      }
-
-      if (!blog) {
-        const defaults = getDefaultBlogs();
-        blog = defaults.find(
-          (b: any) =>
-            b.id === id ||
-            b.slug === id ||
-            b.id?.toLowerCase().trim() === targetId ||
-            b.slug?.toLowerCase().trim() === targetId
-        );
+        const { data, error } = await query.maybeSingle();
+        if (!error && data) blog = data;
+      } catch (err) {
+        console.error("Error fetching blog from Supabase:", err);
       }
 
       if (!blog) {
         toast({
           variant: "destructive",
           title: "Blog not found",
-          description: "Could not locate this blog post.",
+          description: "Could not locate this blog post in Supabase.",
         });
         navigate("/admin/blogs");
         return;
@@ -305,18 +272,7 @@ export default function BlogForm() {
 
       if (blog) {
         if (!blog.image_url) {
-          try {
-            const idbImg = (await getBlogImageIdb(id || "")) || (await getBlogImageIdb(blog.slug || ""));
-            if (idbImg) {
-              blog.image_url = idbImg;
-            } else if (DEFAULT_BLOG_COVERS[blog.slug] || DEFAULT_BLOG_COVERS[blog.id]) {
-              blog.image_url = DEFAULT_BLOG_COVERS[blog.slug] || DEFAULT_BLOG_COVERS[blog.id];
-            }
-          } catch {
-            if (DEFAULT_BLOG_COVERS[blog.slug] || DEFAULT_BLOG_COVERS[blog.id]) {
-              blog.image_url = DEFAULT_BLOG_COVERS[blog.slug] || DEFAULT_BLOG_COVERS[blog.id];
-            }
-          }
+          blog.image_url = resolveBlogImageUrl(blog.image_url, blog.slug);
         }
 
         let parsedContent = blog.content;
@@ -398,15 +354,47 @@ export default function BlogForm() {
     setLoading(false);
   };
 
-  const generateSlugFromTitle = () => {
+  const ensureUniqueSlug = async (slugCandidate: string, currentId?: string): Promise<string> => {
+    const baseSlug = slugCandidate
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)+/g, "");
+
+    if (!baseSlug) return `post-${Date.now()}`;
+
+    let candidate = baseSlug;
+    let counter = 1;
+
+    while (true) {
+      let query = supabase.from("blogs").select("id").eq("slug", candidate);
+      if (currentId) {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentId);
+        if (isUuid) {
+          query = query.neq("id", currentId);
+        } else {
+          query = query.neq("slug", currentId);
+        }
+      }
+      const { data } = await query.maybeSingle();
+      if (!data) {
+        return candidate;
+      }
+      counter++;
+      candidate = `${baseSlug}-${counter}`;
+    }
+  };
+
+  const generateSlugFromTitle = async () => {
     const title = form.getValues("title");
     if (!title) return;
-    const generated = title
+    const baseSlug = title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)+/g, "");
-    form.setValue("slug", generated);
-    toast({ title: "Slug generated", description: generated });
+    const uniqueSlug = await ensureUniqueSlug(baseSlug, id);
+    form.setValue("slug", uniqueSlug, { shouldDirty: true, shouldValidate: true });
+    toast({ title: "Unique slug generated", description: uniqueSlug });
   };
 
   const handleCreateCategory = async () => {
@@ -436,6 +424,15 @@ export default function BlogForm() {
     if (!e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
 
+    if (!file.type.startsWith("image/")) {
+      toast({
+        variant: "destructive",
+        title: "Invalid file",
+        description: "Please select an image file (PNG, JPG, WebP, etc.).",
+      });
+      return;
+    }
+
     setUploading(true);
     setUploadProgress(20);
 
@@ -444,64 +441,62 @@ export default function BlogForm() {
     }, 150);
 
     try {
-      const fileExt = file.name.split('.').pop() || 'jpg';
-      const fileName = `${Math.random().toString(36).substring(2)}_${Date.now()}.${fileExt}`;
-      const filePath = `blogs/${fileName}`;
+      const fileExt = file.name.split(".").pop() || "jpg";
+      const cleanBaseName = file.name
+        .replace(/\.[^/.]+$/, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 30);
+      const fileName = `${cleanBaseName}-${Date.now()}.${fileExt}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from('images')
-        .upload(filePath, file, { contentType: file.type || 'image/jpeg', upsert: true });
+      let uploadBucket = "blog-images";
+      let uploadPath = fileName;
+
+      let { error: uploadError } = await supabase.storage
+        .from(uploadBucket)
+        .upload(uploadPath, file, { contentType: file.type || "image/jpeg", upsert: true });
+
+      // If blog-images bucket upload fails, fall back to 'images' bucket
+      if (uploadError) {
+        console.warn("Upload to blog-images failed, trying images bucket:", uploadError);
+        uploadBucket = "images";
+        uploadPath = `blogs/${fileName}`;
+        const { error: altErr } = await supabase.storage
+          .from(uploadBucket)
+          .upload(uploadPath, file, { contentType: file.type || "image/jpeg", upsert: true });
+        if (altErr) {
+          throw new Error(uploadError.message || altErr.message || "Failed to upload image to Supabase Storage");
+        }
+      }
 
       clearInterval(interval);
+      const { data: pubData } = supabase.storage.from(uploadBucket).getPublicUrl(uploadPath);
 
-      if (!uploadError) {
-        const { data: pubData } = supabase.storage.from('images').getPublicUrl(filePath);
-        form.setValue("image_url", pubData.publicUrl, { shouldDirty: true, shouldValidate: true, shouldTouch: true });
-        setUploadProgress(100);
-        setTimeout(() => {
-          setUploading(false);
-          setUploadProgress(0);
-          toast({ title: "Cover image uploaded to Supabase Storage" });
-        }, 300);
-        return;
+      if (!pubData?.publicUrl) {
+        throw new Error("Could not retrieve public URL for uploaded image.");
       }
 
-      console.warn("Storage upload failed, falling back to local optimization:", uploadError);
-      const optimizedDataUrl = await compressImageFile(file, 1200, 0.75);
+      // Save ONLY the public URL in form state (never base64)
+      form.setValue("image_url", pubData.publicUrl, { shouldDirty: true, shouldValidate: true, shouldTouch: true });
       setUploadProgress(100);
-      form.setValue("image_url", optimizedDataUrl, { shouldDirty: true, shouldValidate: true, shouldTouch: true });
-
-      const currentKey = id || form.getValues("slug");
-      if (currentKey) {
-        await saveBlogImageIdb(currentKey, optimizedDataUrl);
-      }
-
       setTimeout(() => {
         setUploading(false);
         setUploadProgress(0);
-        toast({ title: "Cover image loaded & optimized" });
+        toast({
+          title: "Cover image uploaded successfully",
+          description: "Saved public URL to Supabase Storage.",
+        });
       }, 300);
-    } catch (err) {
+    } catch (err: any) {
       clearInterval(interval);
-      console.warn("Upload failed, falling back to FileReader:", err);
-      const reader = new FileReader();
-      reader.onload = async (uploadEvent) => {
-        setUploadProgress(100);
-        const dataUrl = uploadEvent.target?.result as string;
-        form.setValue("image_url", dataUrl, { shouldDirty: true, shouldValidate: true, shouldTouch: true });
-
-        const currentKey = id || form.getValues("slug");
-        if (currentKey) {
-          await saveBlogImageIdb(currentKey, dataUrl);
-        }
-
-        setTimeout(() => {
-          setUploading(false);
-          setUploadProgress(0);
-          toast({ title: "Cover image loaded" });
-        }, 300);
-      };
-      reader.readAsDataURL(file);
+      setUploading(false);
+      setUploadProgress(0);
+      console.error("Image upload failed:", err);
+      toast({
+        variant: "destructive",
+        title: "Upload failed",
+        description: err?.message || "Could not upload image to Supabase Storage.",
+      });
     }
   };
 
@@ -530,38 +525,51 @@ export default function BlogForm() {
 
   const onSubmit = async (values: z.infer<typeof formSchema>) => {
     try {
+      const uniqueSlug = await ensureUniqueSlug(values.slug, id);
       const rawMarkdown = formatToMarkdown(values);
+
       const catObj = categories.find(
         (c) =>
           (c.id === values.category_id || c.slug === values.category_id) &&
           (!c.type || c.type === "blog")
       );
 
-      const targetId = id || values.slug;
-      const blogRecord = {
-        ...values,
-        raw_content: rawMarkdown,
-        content: values.content,
-        categories: { name: catObj?.name || values.category_id },
-        category: catObj?.name || values.category_id,
-        id: targetId,
-        created_at: new Date().toISOString(),
-      };
+      const validCategoryId =
+        resolveCategoryUuid(values.category_id) ||
+        resolveCategoryUuid(catObj?.name || "Branding");
 
-      if (values.image_url) {
-        try {
-          await saveBlogImageIdb(targetId, values.image_url);
-          if (values.slug && values.slug !== targetId) {
-            await saveBlogImageIdb(values.slug, values.image_url);
-          }
-        } catch {}
+      let serializedContent: any = values.content;
+      if (typeof serializedContent === "object" && serializedContent !== null) {
+        serializedContent = JSON.stringify(serializedContent);
+      } else if (!serializedContent) {
+        serializedContent = rawMarkdown;
       }
 
-      await saveSyncedBlog(blogRecord, id);
+      const payload = {
+        title: values.title.trim(),
+        slug: uniqueSlug,
+        category_id: validCategoryId,
+        content: serializedContent || "",
+        image_url: values.image_url || "",
+        published: values.published,
+      };
+
+      const isUuid = id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+      if (isEditing && isUuid) {
+        const { error } = await supabase.from("blogs").update(payload).eq("id", id);
+        if (error) throw error;
+      } else if (isEditing && id) {
+        const { error } = await supabase.from("blogs").update(payload).eq("slug", id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("blogs").insert([payload]);
+        if (error) throw error;
+      }
 
       toast({
         title: isEditing ? "Blog updated successfully" : "Blog created successfully",
-        description: "Saved and ready for viewing.",
+        description: "Saved directly to Supabase and ready for viewing.",
       });
 
       navigate("/admin/blogs");
@@ -570,7 +578,7 @@ export default function BlogForm() {
       toast({
         variant: "destructive",
         title: "Error saving blog",
-        description: err?.message || "Failed to save blog post.",
+        description: err?.message || "Failed to save blog post to Supabase.",
       });
     }
   };
