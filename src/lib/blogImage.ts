@@ -74,9 +74,16 @@ export function resolveBlogImageUrl(
     }
   }
 
-  // Fallback for canonical featured article if database image_url happens to be empty
-  if (slug === "why-your-brand-needs-a-system") {
-    return blogLogoBeginning;
+  // Fallback for canonical articles if database image_url happens to be empty
+  const CANONICAL_COVERS: Record<string, string> = {
+    "why-your-brand-needs-a-system": blogLogoBeginning,
+    "designing-for-clarity": "/blog-clarity.svg",
+    "how-to-build-brand-systems-that-scale": "/blog-brand-systems.svg",
+    "freelancing-client-communication-problems": "/blog-freelancing.svg",
+  };
+
+  if (slug && CANONICAL_COVERS[slug]) {
+    return CANONICAL_COVERS[slug];
   }
 
   return "";

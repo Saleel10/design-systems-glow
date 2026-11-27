@@ -83,7 +83,7 @@ const DEFAULT_BLOGS = [
     title: "Designing for clarity: lessons from 800+ projects",
     slug: "designing-for-clarity",
     category: "Process",
-    image_url: "",
+    image_url: "/blog-clarity.svg",
     published: true,
     content: {
       intro:
@@ -114,7 +114,7 @@ const DEFAULT_BLOGS = [
     title: "How to Build Brand Systems That Scale",
     slug: "how-to-build-brand-systems-that-scale",
     category: "Branding",
-    image_url: "",
+    image_url: "/blog-brand-systems.svg",
     published: true,
     content: {
       intro:
@@ -145,7 +145,7 @@ const DEFAULT_BLOGS = [
     title: "Freelancing: Solving Client Communication Problems",
     slug: "freelancing-client-communication-problems",
     category: "Freelancing",
-    image_url: "",
+    image_url: "/blog-freelancing.svg",
     published: true,
     content: {
       intro:

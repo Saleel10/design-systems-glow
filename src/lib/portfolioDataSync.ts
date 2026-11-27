@@ -410,6 +410,9 @@ export function parseBlogContent(content: any): any {
 
 export const DEFAULT_BLOG_COVERS: Record<string, string> = {
   'why-your-brand-needs-a-system': blogLogoBeginning,
+  'designing-for-clarity': '/blog-clarity.svg',
+  'how-to-build-brand-systems-that-scale': '/blog-brand-systems.svg',
+  'freelancing-client-communication-problems': '/blog-freelancing.svg',
 };
 
 export const DEFAULT_BLOGS: SyncedBlog[] = [
@@ -465,7 +468,7 @@ export const DEFAULT_BLOGS: SyncedBlog[] = [
     date: 'Aug 2026',
     published: true,
     created_at: new Date('2026-08-15').toISOString(),
-    image_url: '',
+    image_url: '/blog-clarity.svg',
     author_name: 'Muhammed Saleel CP',
     author_role: 'Creative & UI/UX Designer',
     tags: ['#process', '#ui-ux', '#clarity'],
@@ -499,7 +502,7 @@ export const DEFAULT_BLOGS: SyncedBlog[] = [
     date: 'Feb 2, 2024',
     published: true,
     created_at: new Date('2024-02-02').toISOString(),
-    image_url: '',
+    image_url: '/blog-brand-systems.svg',
     author_name: 'Muhammed Saleel CP',
     author_role: 'Creative & UI/UX Designer',
     tags: ['#branding', '#design-systems', '#scalability'],
@@ -541,7 +544,7 @@ export const DEFAULT_BLOGS: SyncedBlog[] = [
     date: 'Mar 10, 2024',
     published: true,
     created_at: new Date('2024-03-10').toISOString(),
-    image_url: '',
+    image_url: '/blog-freelancing.svg',
     author_name: 'Muhammed Saleel CP',
     author_role: 'Creative & UI/UX Designer',
     tags: ['#freelancing', '#client-communication', '#process'],
