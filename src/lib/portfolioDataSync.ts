@@ -958,9 +958,11 @@ export async function deleteSyncedBlog(idOrSlug: string): Promise<void> {
     } catch (e) {
       console.warn('Supabase delete error:', e);
     }
+    notifyPortfolioDataUpdated();
+    return;
   }
 
-  // Record deleted ID
+  // Offline / unit-test fallback only
   const deletedRaw = localStorage.getItem('admin_deleted_blogs');
   const deletedIds: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
   if (!deletedIds.includes(idOrSlug)) {
@@ -1090,13 +1092,16 @@ export async function saveSyncedBlog(blogRecord: any, id?: string): Promise<Sync
 
       if (saveError) {
         console.error('Supabase save error:', saveError);
+      } else {
+        notifyPortfolioDataUpdated();
+        return blogRecord;
       }
     } catch (e) {
       console.warn('Supabase save failed/timed out, continuing with local storage:', e);
     }
   }
 
-  // 3. Local storage sync
+  // 3. Local storage sync (offline / unit-test fallback only)
   if (typeof window !== 'undefined') {
     let list: any[] = [];
     try {

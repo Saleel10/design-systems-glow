@@ -18,8 +18,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { resolveBlogImageUrl } from "@/lib/blogImage";
-import { DEFAULT_BLOGS, resolveCategoryUuid, OBSOLETE_BLOG_SLUGS } from "@/lib/portfolioDataSync";
-import { getBlogImageIdb } from "@/lib/idbStorage";
+import { DEFAULT_BLOGS, resolveCategoryUuid } from "@/lib/portfolioDataSync";
+import { autoSyncLocalBlogsToDatabase } from "@/lib/blogMigrationSync";
 
 type Blog = {
   id: string;
@@ -47,7 +47,27 @@ export default function BlogsList() {
   const { toast } = useToast();
 
   useEffect(() => {
-    fetchBlogs();
+    const init = async () => {
+      // In production and dev, auto-sync any stranded localStorage blogs to Supabase on mount
+      if (import.meta.env.MODE !== "test") {
+        try {
+          const { synced } = await autoSyncLocalBlogsToDatabase();
+          if (synced > 0) {
+            toast({
+              title: "Database Synced",
+              description: `Transferred ${synced} blog post(s) from local browser to Supabase database.`,
+            });
+          }
+        } catch (err) {
+          console.warn("Auto-sync on mount error:", err);
+        }
+      }
+      await fetchBlogs();
+    };
+
+    init();
+    window.addEventListener("portfolio_data_updated", fetchBlogs);
+    return () => window.removeEventListener("portfolio_data_updated", fetchBlogs);
   }, []);
 
   const fetchBlogs = async () => {
@@ -129,143 +149,24 @@ export default function BlogsList() {
         return;
       }
 
-      let localBlogs: any[] = [];
-      try {
-        localBlogs = JSON.parse(stored);
-      } catch {
+      const { synced, error } = await autoSyncLocalBlogsToDatabase();
+      if (error) {
         toast({
           variant: "destructive",
-          title: "Invalid data",
-          description: "Could not parse localStorage blog data.",
+          title: "Migration failed",
+          description: error?.message || "An error occurred during migration.",
         });
-        setMigrating(false);
-        return;
-      }
-
-      if (!Array.isArray(localBlogs) || localBlogs.length === 0) {
+      } else if (synced === 0) {
         toast({
           title: "No local blogs",
-          description: "No blog posts were found in localStorage.",
+          description: "All blogs are already synced in your Supabase database.",
         });
-        setMigrating(false);
-        return;
+      } else {
+        toast({
+          title: "Migration Finished",
+          description: `Successfully migrated ${synced} post(s) to Supabase database.`,
+        });
       }
-
-      toast({
-        title: "Migration started",
-        description: `Processing ${localBlogs.length} local blog post(s)...`,
-      });
-
-      let migratedCount = 0;
-      let errorCount = 0;
-
-      for (const post of localBlogs) {
-        try {
-          if (
-            post.slug === "a-logo-is-just-the-beginning-of-a-brand" ||
-            OBSOLETE_BLOG_SLUGS.has(post.slug)
-          ) {
-            continue;
-          }
-
-          let imageUrl = post.cover_image_url || post.image_url || "";
-
-          // Check if image is cached in IndexedDB
-          if (!imageUrl || imageUrl.startsWith("blob:")) {
-            try {
-              const idbImg = (await getBlogImageIdb(post.id)) || (await getBlogImageIdb(post.slug));
-              if (idbImg) imageUrl = idbImg;
-            } catch {}
-          }
-
-          // If image is a base64 Data URL, upload it to Supabase Storage 'blog-images' bucket
-          if (imageUrl && imageUrl.startsWith("data:")) {
-            try {
-              const res = await fetch(imageUrl);
-              const blob = await res.blob();
-              const ext = blob.type.split("/")[1] || "jpg";
-              const safeSlug = (post.slug || "migrated").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-              const filename = `${safeSlug}-${Date.now()}.${ext}`;
-
-              let bucket = "blog-images";
-              let { error: uploadError } = await supabase.storage
-                .from(bucket)
-                .upload(filename, blob, { contentType: blob.type, upsert: true });
-
-              if (uploadError) {
-                // Fallback bucket
-                bucket = "images";
-                const altPath = `blogs/${filename}`;
-                const { error: altErr } = await supabase.storage
-                  .from(bucket)
-                  .upload(altPath, blob, { contentType: blob.type, upsert: true });
-                if (!altErr) {
-                  const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(altPath);
-                  if (pubData?.publicUrl) imageUrl = pubData.publicUrl;
-                }
-              } else {
-                const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(filename);
-                if (pubData?.publicUrl) imageUrl = pubData.publicUrl;
-              }
-            } catch (imgErr) {
-              console.warn("Could not upload base64 image for post:", post.slug, imgErr);
-            }
-          }
-
-          // Ensure valid category UUID
-          const categoryId =
-            resolveCategoryUuid(post.category_id) ||
-            resolveCategoryUuid(post.cat) ||
-            resolveCategoryUuid("Branding");
-
-          // Serialize content
-          let serializedContent = post.content;
-          if (typeof serializedContent === "object" && serializedContent !== null) {
-            serializedContent = JSON.stringify(serializedContent);
-          } else if (!serializedContent && post.raw_content) {
-            serializedContent = post.raw_content;
-          }
-
-          const targetSlug = (post.slug || `post-${Date.now()}`)
-            .toLowerCase()
-            .trim()
-            .replace(/[^a-z0-9]+/g, "-");
-
-          const blogPayload = {
-            title: post.title || "Untitled Article",
-            slug: targetSlug,
-            category_id: categoryId,
-            content: serializedContent || "",
-            image_url: imageUrl || "",
-            published: post.published ?? true,
-          };
-
-          // Check if already exists in Supabase by slug
-          const { data: existing } = await supabase
-            .from("blogs")
-            .select("id")
-            .eq("slug", targetSlug)
-            .maybeSingle();
-
-          if (existing?.id) {
-            await supabase.from("blogs").update(blogPayload).eq("id", existing.id);
-          } else {
-            await supabase.from("blogs").insert([blogPayload]);
-          }
-
-          migratedCount++;
-        } catch (postErr) {
-          console.error("Error migrating blog post:", post, postErr);
-          errorCount++;
-        }
-      }
-
-      toast({
-        title: "Migration Finished",
-        description: `Successfully migrated ${migratedCount} post(s) to Supabase.${
-          errorCount > 0 ? ` (${errorCount} failed)` : ""
-        }`,
-      });
 
       await fetchBlogs();
     } catch (err: any) {
